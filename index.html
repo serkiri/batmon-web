@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>batmon</title>
+<style>
+  :root { --bg:#111418; --card:#1b2027; --text:#e6e8eb; --dim:#7d8590; --green:#3ab348; --red:#f85149; --amber:#fac800; --line:#2d333b; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:10px; background:var(--bg); color:var(--text); font:15px/1.3 system-ui, sans-serif; max-width:640px; margin-inline:auto; }
+  header { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+  h1 { font-size:17px; margin:0; display:flex; align-items:center; gap:8px; }
+  .hide { display:none !important; }
+  .led { display:inline-block; width:12px; height:12px; border-radius:50%; background:var(--dim); vertical-align:middle; }
+  .led.on { background:#57de00; box-shadow:0 0 6px #57de00; } .led.off { background:#ff0000; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px; margin-bottom:10px; }
+  .grid { display:grid; gap:6px 8px; align-items:center; }
+  .grid > div { min-width:0; text-align:center; }
+  .head { font-weight:600; color:var(--dim); }
+  .head.dis { color:#555; }
+  .label { grid-column:1 / -1; text-align:left !important; color:var(--dim); font-size:11px; text-transform:uppercase; margin-top:6px; }
+  .val { font-size:20px; font-variant-numeric:tabular-nums; }
+  .val small { font-size:12px; color:var(--dim); }
+  .charge { color:var(--red); } .discharge { color:var(--green); } .idle { color:var(--text); }
+  .stale { opacity:.35; }
+  .gauge { width:100%; max-width:110px; display:block; margin:0 auto; }
+  .gauge text { fill:var(--text); font-size:22px; text-anchor:middle; font-variant-numeric:tabular-nums; }
+  .cells { grid-column:1 / -1; text-align:left !important; font:12px ui-monospace, Consolas, monospace; color:var(--dim); word-break:break-word; }
+  button { width:100%; padding:9px 4px; border:0; border-radius:6px; color:#fff; font:inherit; cursor:pointer; }
+  button.ok { background:#2e7d32; } button.bad { background:#c62828; }
+  button:active { filter:brightness(1.3); }
+  .btns { display:flex; gap:6px; } .btns > * { flex:1; }
+  #msg { min-height:20px; color:var(--amber); font-size:13px; margin:4px 0; }
+  .links { text-align:center; margin-top:6px; } .links a { color:var(--dim); font-size:12px; cursor:pointer; text-decoration:underline; }
+  form { display:grid; gap:8px; }
+  label { display:grid; gap:2px; font-size:12px; color:var(--dim); }
+  input { padding:9px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--text); font:inherit; width:100%; }
+  .row { display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px; }
+  button.primary { background:#238636; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span id="led" class="led"></span><span id="title">batmon</span></h1>
+  <span id="conn" style="font-size:12px;color:var(--dim)">нет связи</span>
+</header>
+
+<div id="login" class="card hide">
+  <form id="form">
+    <div class="row">
+      <label>Хост <input id="host" value="m7f13a76.aka.eu-central-1.emqxsl.com" required autocapitalize="off" autocorrect="off"></label>
+      <label>WSS порт <input id="port" type="number" value="8084" required></label>
+      <label>Путь <input id="path" value="/mqtt" required></label>
+    </div>
+    <label>Пользователь <input id="user" required autocomplete="username" autocapitalize="off"></label>
+    <label>Пароль <input id="pass" type="password" required autocomplete="current-password"></label>
+    <label>Топик <input id="topic" value="batmon" required></label>
+    <button class="primary" type="submit">Подключиться</button>
+    <div style="font-size:12px;color:var(--dim)">Данные хранятся только в localStorage этого браузера.</div>
+  </form>
+</div>
+
+<div id="app" class="hide">
+  <div class="card">
+    <div id="grid" class="grid"></div>
+    <div id="dis" class="grid" style="grid-template-columns:repeat(3,1fr);margin-top:10px"></div>
+  </div>
+  <div id="msg"></div>
+  <div class="card">
+    <div class="btns">
+      <button class="bad" id="btOff">BT OFF</button>
+      <button class="ok" id="btOn">BT ON</button>
+    </div>
+  </div>
+  <div class="links"><a id="logout">Выйти</a></div>
+</div>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const KEY = "batmon.cfg";
+const state = { totals: null, bats: {}, status: "?" };
+let client = null, cfg = null, msgTimer = null;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const has = v => v !== null && v !== undefined;
+const fix = (v, d) => has(v) ? Number(v).toFixed(d) : "-";
+const sign = (v, d) => !has(v) ? "-" : Number(v).toFixed(d);
+
+function flash(text) { $("msg").textContent = text; clearTimeout(msgTimer); msgTimer = setTimeout(() => $("msg").textContent = "", 3000); }
+
+function gauge(soc) {
+  if (!has(soc)) return `<svg class="gauge" viewBox="0 0 100 60"><text x="50" y="48">-</text></svg>`;
+  const p = Math.max(0, Math.min(100, soc));
+  const color = p < 33.33 ? "#960000" : p < 66.67 ? "#fac800" : "#3ab348";
+  const len = Math.PI * 40;
+  return `<svg class="gauge" viewBox="0 0 100 60">
+    <path d="M10 50 A40 40 0 0 1 90 50" fill="none" stroke="#2d333b" stroke-width="10"/>
+    <path d="M10 50 A40 40 0 0 1 90 50" fill="none" stroke="${color}" stroke-width="10" stroke-dasharray="${len * p / 100} ${len}"/>
+    <text x="50" y="48">${esc(soc)}%</text></svg>`;
+}
+
+function led(on) { return `<span class="led ${on === null ? "" : on ? "on" : "off"}"></span>`; }
+function modeIcon(mode) {
+  if (mode === "CHARGE") return `<span class="val charge">●</span> <small>CHARGE</small>`;
+  if (mode === "DISCHARGE") return `<span class="val discharge">●</span> <small>DISCHARGE</small>`;
+  if (mode === "IDLE") return `<span class="val" style="color:#9e9e9e">○</span> <small>IDLE</small>`;
+  return "-";
+}
+
+function render() {
+  const names = Object.keys(state.bats).sort();
+  const cols = [{ total: true, d: state.totals || {} }, ...names.map(n => ({ name: n, d: state.bats[n] }))];
+  const grid = $("grid");
+  grid.style.gridTemplateColumns = `repeat(${cols.length}, 1fr)`;
+  const row = (label, fn) => (label ? `<div class="label">${label}</div>` : "") + cols.map(c => `<div class="${c.d.connection === "OFF" ? "stale" : ""}">${fn(c)}</div>`).join("");
+  const cls = c => c.d.mode === "CHARGE" ? "charge" : c.d.mode === "DISCHARGE" ? "discharge" : "idle";
+  const val = (text, unit, c) => `<span class="val ${c ? cls(c) : ""}">${esc(text)}</span> <small>${unit}</small>`;
+
+  let html = cols.map(c => `<div class="head ${!c.total && c.d.discharge === "OFF" ? "dis" : ""}">${c.total ? "Total" : esc(c.name)}</div>`).join("");
+  html += row("", c => c.total ? "" : led(c.d.connection === "ON" ? true : c.d.connection === "OFF" ? false : null));
+  html += row("SoC", c => gauge(c.d.soc));
+  html += row("Power", c => val(sign(c.d.power, 0), "W", c));
+  html += row("Current", c => val(sign(c.d.current, 1), "A", c));
+  html += row("Energy", c => val(fix(c.d.energy, 0), "Wh"));
+  html += row("Time left / Mode", c => c.total ? `<span class="val">${esc(c.d.left || "-")}</span><br>${modeIcon(c.d.mode)}` : modeIcon(c.d.mode));
+  html += row("Temp / MOS", c => c.total ? "" : val(has(c.d.temp) ? fix(c.d.temp, 1) + "/" + fix(c.d.mos_temp, 1) : "-", "°C"));
+  html += row("Cycles", c => c.total ? "" : val(has(c.d.cycles) ? c.d.cycles : "-", ""));
+  html += names.map(n => `<div class="cells"><b>${esc(n)}</b> ${esc(state.bats[n].cells || "-")}</div>`).join("");
+  grid.innerHTML = html;
+  $("dis").innerHTML = names.map(n => {
+    const d = state.bats[n];
+    return `<button class="bad" data-dis="${esc(n)}:OFF">OFF</button><button class="ok" data-dis="${esc(n)}:ON">ON</button>` +
+      `<div>${led(d.discharge === "ON" ? true : d.discharge === "OFF" ? false : null)} ${esc(n)}</div>`;
+  }).join("");
+
+  const online = state.status === "online";
+  $("led").className = "led " + (state.status === "?" ? "" : online ? "on" : "off");
+  $("conn").textContent = client && client.connected ? (online ? "online" : "монитор: " + state.status) : "нет связи";
+}
+
+function onMessage(topic, payload) {
+  const rest = topic.slice(cfg.topic.length + 1);
+  const text = payload.toString();
+  if (rest === "status") state.status = text;
+  else if (rest.endsWith("state")) {
+    try {
+      const name = rest.slice(0, -5).replace(/\/$/, "");
+      const obj = JSON.parse(text);
+      if (name) state.bats[name] = obj; else state.totals = obj;
+    } catch (e) { return; }
+  }
+  render();
+}
+
+function send(path, on) {
+  if (!client || !client.connected) { flash("Нет связи с брокером"); return; }
+  client.publish(`${cfg.topic}/${path}`, on ? "ON" : "OFF", { qos: 1, retain: false });  // commands are never retained
+  flash(`${path}: ${on ? "ON" : "OFF"}`);
+}
+
+function connect() {
+  client = mqtt.connect(`wss://${cfg.host}:${cfg.port}${cfg.path}`, {
+    username: cfg.user, password: cfg.pass,
+    clientId: "batmon-web-" + Math.random().toString(16).slice(2, 10),
+    keepalive: 30, reconnectPeriod: 3000, connectTimeout: 10000, clean: true,
+  });
+  client.on("connect", () => {
+    ["status", "state", "+/state"].forEach(t => client.subscribe(`${cfg.topic}/${t}`, { qos: 1 }));  // re-sent on every reconnect
+    render();
+  });
+  client.on("message", onMessage);
+  client.on("reconnect", () => $("conn").textContent = "переподключение…");
+  client.on("offline", () => $("conn").textContent = "нет связи");
+  client.on("error", e => {
+    $("conn").textContent = "ошибка";
+    if (e && /not authorized|bad user/i.test(e.message)) { alert("Неверный логин/пароль"); logout(); }
+  });
+}
+
+function logout() {
+  if (client) { client.end(true); client = null; }
+  localStorage.removeItem(KEY);
+  state.totals = null; state.bats = {}; state.status = "?";
+  $("app").classList.add("hide"); $("login").classList.remove("hide");
+  $("conn").textContent = "нет связи";
+  $("led").className = "led";
+}
+
+function start() {
+  $("login").classList.add("hide"); $("app").classList.remove("hide");
+  render(); connect();
+}
+
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  cfg = {
+    host: $("host").value.trim(), port: $("port").value.trim(), path: $("path").value.trim(),
+    user: $("user").value.trim(), pass: $("pass").value, topic: $("topic").value.trim().replace(/^\/|\/$/g, ""),
+  };
+  localStorage.setItem(KEY, JSON.stringify(cfg));
+  start();
+});
+
+$("grid").addEventListener("click", e => {
+  const b = e.target.closest("[data-dis]");
+  if (!b) return;
+  const [name, cmd] = b.dataset.dis.split(":");
+  send(`${name}/discharge/set`, cmd === "ON");
+});
+$("btOff").onclick = () => confirm("Освободить Bluetooth? Are you sure?") && send("bluetooth/set", false);
+$("btOn").onclick = () => confirm("Подключить Bluetooth? Are you sure?") && send("bluetooth/set", true);
+$("logout").onclick = logout;
+
+try { cfg = JSON.parse(localStorage.getItem(KEY)); } catch (e) { cfg = null; }
+if (cfg && cfg.host) start(); else $("login").classList.remove("hide");
+</script>
+</body>
+</html>
