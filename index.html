@@ -20,7 +20,7 @@
   .grid2 { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin-bottom:8px; }
   .tile { position:relative; background:linear-gradient(180deg, var(--tile2), var(--tile)); border:1px solid var(--line); border-radius:12px; padding:8px 10px 10px; min-width:0; min-height:62px; }
   .tile.empty { background:none; border-color:transparent; }
-  .tile.stale .v, .tile.stale .gauge { opacity:.35; }
+  .tile.stale .v, .tile.stale .gauge, .tile.stale .mode, .tile.stale .cells, .dis-row.stale button, .dis-row.stale .led-tile { opacity:.35; }
   .tl { font-size:11px; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:4px; white-space:nowrap; }
   .v small { font-size:12px; font-weight:400; color:var(--dim); margin-left:2px; }
@@ -130,7 +130,8 @@ function render() {
   const cols = [{ total: true, name: "Total", d: state.totals || {} }, ...names.map(n => ({ name: n, d: state.bats[n] }))];
   const n = cols.length;
   const grid = inner => `<div class="grid3" style="grid-template-columns:repeat(${n},1fr)">${inner}</div>`;
-  const stale = c => !c.total && c.d.connection === "OFF" ? "stale" : "";
+  const anyOff = names.some(nm => state.bats[nm].connection === "OFF");
+  const stale = c => (c.total ? anyOff : c.d.connection === "OFF") ? "stale" : "";
   const each = fn => grid(cols.map(fn).join(""));
   const online = state.status === "online";
 
@@ -146,8 +147,8 @@ function render() {
   const t = state.totals || {};
   const mode = t.mode || "";
   const bats = cols.filter(c => !c.total);
-  const timeTile = tile("Time left", val(t.left || "-", "", "xl"));
-  const modeTile = tile("Mode", `<div class="mode"><span class="dot ${modeCls(mode)}"></span><b class="${modeCls(mode)}">${esc(mode || "-")}</b></div>`, "tall");
+  const timeTile = tile("Time left", val(t.left || "-", "", "xl"), anyOff ? "stale" : "");
+  const modeTile = tile("Mode", `<div class="mode"><span class="dot ${modeCls(mode)}"></span><b class="${modeCls(mode)}">${esc(mode || "-")}</b></div>`, "tall" + (anyOff ? " stale" : ""));
   // Time sits in the first column; Mode spans the next two rows beside the MOS and Cycles tiles
   html += timeTile + bats.map(c => tile(c.name + " temp", val(fix(c.d.temp, 1), "°C"), stale(c))).join("");
   html += modeTile + bats.map(c => tile(c.name + " mos", val(fix(c.d.mos_temp, 1), "°C"), stale(c))).join("");
@@ -158,11 +159,11 @@ function render() {
 
   $("dis").innerHTML = names.map(nm => {
     const d = state.bats[nm];
-    return `<div class="dis-row"><button class="bad" data-dis="${esc(nm)}:OFF">OFF</button><button class="ok" data-dis="${esc(nm)}:ON">ON</button>` +
+    return `<div class="dis-row ${d.connection === "OFF" ? "stale" : ""}"><button class="bad" data-dis="${esc(nm)}:OFF">OFF</button><button class="ok" data-dis="${esc(nm)}:ON">ON</button>` +
       `<div class="tile led-tile">${led(onOff(d.discharge))}<span class="tl" style="font-size:13px">dis ${esc(nm)}</span></div></div>`;
   }).join("");
 
-  $("cells").innerHTML = names.map(nm => tile(nm, `<div class="cells">${esc(state.bats[nm].cells || "-")}</div>`)).join("<div style='height:8px'></div>") + (names.length ? "<div style='height:8px'></div>" : "");
+  $("cells").innerHTML = names.map(nm => tile(nm, `<div class="cells">${esc(state.bats[nm].cells || "-")}</div>`, state.bats[nm].connection === "OFF" ? "stale" : "")).join("<div style='height:8px'></div>") + (names.length ? "<div style='height:8px'></div>" : "");
 
   $("conn").textContent = client && client.connected ? (online ? "online" : "monitor: " + state.status) : "disconnected";
 }
