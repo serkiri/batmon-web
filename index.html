@@ -48,6 +48,7 @@
   button { width:100%; padding:13px 4px; border:0; border-radius:10px; color:#fff; font:600 15px system-ui, sans-serif; cursor:pointer; box-shadow:0 2px 4px #0006; }
   button.ok { background:#1fb35a; color:#06210f; } button.bad { background:#f43f5e; }
   button:active { filter:brightness(1.25); transform:translateY(1px); }
+  button:disabled, button:disabled:active { background:#3a424d; color:#7d8590; box-shadow:none; cursor:not-allowed; filter:none; transform:none; }
   .dis-row { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:8px; align-items:stretch; }
 
   #msg { min-height:20px; color:var(--amber); font-size:13px; text-align:center; margin:2px 0 8px; }
@@ -102,6 +103,7 @@ let client = null, cfg = null, msgTimer = null;
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
 const has = v => v !== null && v !== undefined;
+const readOnly = () => !!cfg && /^ro-/i.test(cfg.user || "");  // read-only broker users are named ro-*
 const fix = (v, d) => has(v) ? Number(v).toFixed(d) : "-";
 const signed = (v, d) => { if (!has(v)) return "-"; const s = Number(v).toFixed(d); return Number(s) > 0 ? "+" + s : s; };
 const flowCls = (v, min) => !has(v) || Math.abs(v) < min ? "idle" : v > 0 ? "charge" : "discharge";  // charge +/red, discharge -/green
@@ -134,6 +136,8 @@ function render() {
   const stale = c => (c.total ? anyOff : c.d.connection === "OFF") ? "stale" : "";
   const each = fn => grid(cols.map(fn).join(""));
   const online = state.status === "online";
+  const ro = readOnly() ? "disabled" : "";
+  $("btOff").disabled = $("btOn").disabled = !!ro;
 
   let html = each(c => c.total
     ? `<div class="tile led-tile">${led(state.status === "?" ? null : online)}<span class="tl" style="font-size:13px">rasp</span></div>`
@@ -159,7 +163,7 @@ function render() {
 
   $("dis").innerHTML = names.map(nm => {
     const d = state.bats[nm];
-    return `<div class="dis-row ${d.connection === "OFF" ? "stale" : ""}"><button class="bad" data-dis="${esc(nm)}:OFF">OFF</button><button class="ok" data-dis="${esc(nm)}:ON">ON</button>` +
+    return `<div class="dis-row ${d.connection === "OFF" ? "stale" : ""}"><button class="bad" ${ro} data-dis="${esc(nm)}:OFF">OFF</button><button class="ok" ${ro} data-dis="${esc(nm)}:ON">ON</button>` +
       `<div class="tile led-tile">${led(onOff(d.discharge))}<span class="tl" style="font-size:13px">dis ${esc(nm)}</span></div></div>`;
   }).join("");
 
@@ -183,6 +187,7 @@ function onMessage(topic, payload) {
 }
 
 function send(path, on) {
+  if (readOnly()) return;
   if (!client || !client.connected) { flash("Not connected to the broker"); return; }
   client.publish(`${cfg.topic}/${path}`, on ? "ON" : "OFF", { qos: 1, retain: false });  // commands are never retained
   flash(`${path}: ${on ? "ON" : "OFF"}`);
