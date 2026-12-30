@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0d1117">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="batmon">
 <title>batmon</title>
 <style>
   :root { --bg:#0d1117; --tile:#161b22; --tile2:#1c232d; --text:#e6edf3; --dim:#8b949e; --green:#3ab348; --red:#f0383d; --amber:#fac800; --line:#2a313c; }
@@ -94,7 +100,10 @@
   <div class="links"><a id="logout">Log out</a></div>
 </div>
 
-<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="mqtt.min.js"></script>
+<script>
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+</script>
 <script>
 const $ = id => document.getElementById(id);
 const KEY = "batmon.cfg";
